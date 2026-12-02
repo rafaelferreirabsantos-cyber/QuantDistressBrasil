@@ -8,23 +8,28 @@ from quantdistress.data._snapshot import gravar_json, ler_json, sha256
 from quantdistress.evaluation.matrix03b import contar_matriz, renderizar_matriz
 from quantdistress.evaluation.sensitivity03b import MODO, analisar_sensibilidade, cenarios_sensibilidade
 
-from .experimental import Scenario, calculate_scores, load_panel
+from .experimental import (
+    Scenario,
+    _fonte_obrigatoria,
+    _particoes_do_painel,
+    _validar_intermediarios_dfp,
+    calculate_scores,
+    load_panel,
+)
 
 
 def _fingerprint(painel: Path, dados: Path) -> tuple[str, dict]:
-    arquivo = painel / "manifesto.json"
+    arquivo = _fonte_obrigatoria(painel / "manifesto.json")
     manifesto = ler_json(arquivo)
     particoes = {}
-    for item in manifesto["anos"]:
-        ano, digest = str(item["ano"]), item["fonte_dfp"]["sha256"]
-        origem = dados / "interim" / "dfp" / ano / digest
-        particoes[ano] = {
-            "sha256_indicadores": sha256(painel / ano / "indicadores.parquet"),
+    for item in _particoes_do_painel(manifesto):
+        ano, digest = item["ano"], item["fonte_dfp"]["sha256"]
+        indicadores = _fonte_obrigatoria(painel / str(ano) / "indicadores.parquet")
+        _, hashes = _validar_intermediarios_dfp(dados, ano, digest)
+        particoes[str(ano)] = {
+            "sha256_indicadores": sha256(indicadores),
             "sha256_zip_dfp": digest,
-            "intermediarios_dfp": {
-                nome: sha256(origem / nome) if (origem / nome).is_file() else None
-                for nome in ("manifesto.json", "fatos.parquet")
-            },
+            "intermediarios_dfp": hashes,
         }
     return sha256(arquivo), particoes
 

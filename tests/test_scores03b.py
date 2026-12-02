@@ -1,11 +1,13 @@
 import json
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import pytest
 from pandas.testing import assert_frame_equal
 
+from quantdistress.data._snapshot import gravar_json, ler_json, sha256
+from quantdistress.data.dfp import VERSAO_ESQUEMA
+from quantdistress.data.universe import CHAVE_REFERENCIA
 from quantdistress.features.indicators import PROTOTIPOS
 from quantdistress.scoring.experimental import (
     COMPONENTES,
@@ -17,6 +19,7 @@ from quantdistress.scoring.experimental import (
     calculate_scores,
     load_panel,
 )
+from quantdistress.scoring.run03b import _fingerprint, executar
 
 
 def _emitente(cvm, valores=(1, 1, 1, 1, 1), *, escopo="con", ano=2024, setor="Energia Elétrica",
@@ -172,23 +175,104 @@ def test_reproducibilidade_com_base_permutada_e_composicao_controlada():
     assert scenario.config_id != Scenario("retirada", min_peers=2).config_id
 
 
-def test_carregamento_valida_modo_hash_e_particao_e_bloqueia_ind_com_fonte_ausente(tmp_path: Path):
-    painel = _painel(_emitente(9, escopo="ind", consolidado=False))
-    ano = tmp_path / "2024"
-    ano.mkdir()
-    painel.to_parquet(ano / "indicadores.parquet", index=False)
-    manifesto = {"modo_temporal": MODO_TEMPORAL, "anos": [
-        {"ano": 2024, "fonte_dfp": {"sha256": "x" * 64, "url_oficial": "https://dados.cvm.gov.br/dfp"},
-         "sha256_fca": "y" * 64, "url_fca": "https://dados.cvm.gov.br/fca", "observacoes_indicadores": len(painel)}
-    ]}
-    path = tmp_path / "manifesto.json"
-    path.write_text(json.dumps(manifesto), encoding="utf-8")
-    carregado = load_panel(tmp_path, tmp_path / "sem-dados")
-    assert carregado.CONSOLIDADO_NA_FONTE.isna().all()
-    w, _ = calculate_scores(carregado, Scenario(min_peers=2))
-    assert w.loc[0, "ELEGIBILIDADE_UNIVERSO"] == "consolidado_sem_evidencia"
-    assert w.loc[0, "URL_OFICIAL_FCA"] == "https://dados.cvm.gov.br/fca"
-    manifesto["anos"][0]["fonte_dfp"]["sha256"] = "z" * 64
-    path.write_text(json.dumps(manifesto), encoding="utf-8")
+@pytest.fixture
+def fontes_sprint03b(tmp_path):
+    digesto = "a" * 64
+    fonte = {"sha256": digesto, "url_oficial": "https://dados.cvm.gov.br/dfp"}
+    painel, dados = tmp_path / "painel", tmp_path / "dados"
+    pasta_ano = painel / "2024"
+    captura = dados / "interim" / "dfp" / "2024" / digesto
+    pasta_ano.mkdir(parents=True)
+    captura.mkdir(parents=True)
+
+    indicadores = _painel(_emitente(9, escopo="ind"), _emitente(10, escopo="ind")).assign(SHA256_DFP=digesto)
+    indicadores.to_parquet(pasta_ano / "indicadores.parquet", index=False)
+    entregas = indicadores[CHAVE_REFERENCIA].drop_duplicates()
+    fatos = entregas.loc[entregas.CD_CVM.eq("10")].assign(ESCOPO="con", ORDEM_EXERC="ÚLTIMO")
+    metadados = {}
+    for nome, tabela in (("entregas", entregas), ("fatos", fatos)):
+        caminho = captura / f"{nome}.parquet"
+        tabela.to_parquet(caminho, index=False)
+        metadados[nome] = {"arquivo": caminho.name, "linhas": len(tabela), "sha256": sha256(caminho)}
+
+    gravar_json(captura / "manifesto.json", {
+        "ano": 2024, "versao_esquema": VERSAO_ESQUEMA, "fonte": fonte, "tabelas": metadados,
+    })
+    gravar_json(painel / "manifesto.json", {"modo_temporal": MODO_TEMPORAL, "anos": [
+        {"ano": 2024, "fonte_dfp": fonte, "sha256_fca": "b" * 64, "url_fca": "https://dados.cvm.gov.br/fca",
+         "observacoes_indicadores": len(indicadores), "registros_indice_dfp": len(entregas), "fatos_na_fonte": len(fatos)},
+    ]})
+    return painel, dados, captura
+
+
+def test_carregamento_e_fingerprint_registram_fonte_integra(fontes_sprint03b):
+    painel, dados, captura = fontes_sprint03b
+    carregado = load_panel(painel, dados)
+    presenca = carregado.groupby("CD_CVM").CONSOLIDADO_NA_FONTE.first().to_dict()
+    assert presenca == {"9": False, "10": True}
+    assert carregado.URL_OFICIAL_FCA.eq("https://dados.cvm.gov.br/fca").all()
+
+    digesto, particoes = _fingerprint(painel, dados)
+    assert digesto == sha256(painel / "manifesto.json")
+    assert particoes["2024"] == {
+        "sha256_indicadores": sha256(painel / "2024" / "indicadores.parquet"),
+        "sha256_zip_dfp": captura.name,
+        "intermediarios_dfp": {
+            nome: sha256(captura / nome)
+            for nome in ("manifesto.json", "entregas.parquet", "fatos.parquet")
+        },
+    }
+
+
+@pytest.mark.parametrize("ler", [load_panel, _fingerprint], ids=["carregamento", "fingerprint"])
+@pytest.mark.parametrize("nome", ["manifesto.json", "entregas.parquet", "fatos.parquet"])
+def test_fonte_intermediaria_ausente_interrompe_execucao(fontes_sprint03b, ler, nome):
+    painel, dados, captura = fontes_sprint03b
+    (captura / nome).unlink()
+    with pytest.raises(FileNotFoundError, match=rf"Fonte obrigatória ausente: .*{nome}"):
+        ler(painel, dados)
+
+
+@pytest.mark.parametrize("ler", [load_panel, _fingerprint], ids=["carregamento", "fingerprint"])
+@pytest.mark.parametrize("nome", ["entregas.parquet", "fatos.parquet"])
+def test_hash_intermediario_divergente_interrompe_antes_da_leitura(fontes_sprint03b, ler, nome):
+    painel, dados, captura = fontes_sprint03b
+    (captura / nome).write_bytes(b"Parquet substituido pelo teste")
+    with pytest.raises(ValueError, match=rf"SHA-256 divergente.*{nome}"):
+        ler(painel, dados)
+
+
+@pytest.mark.parametrize("ler", [load_panel, _fingerprint], ids=["carregamento", "fingerprint"])
+@pytest.mark.parametrize("campo", ["ano", "sha256"])
+def test_manifesto_intermediario_de_outra_captura_e_rejeitado(fontes_sprint03b, ler, campo):
+    painel, dados, captura = fontes_sprint03b
+    caminho = captura / "manifesto.json"
+    manifesto = ler_json(caminho)
+    if campo == "ano":
+        manifesto["ano"] = 2023
+    else:
+        manifesto["fonte"]["sha256"] = "c" * 64
+    gravar_json(caminho, manifesto)
+
+    with pytest.raises(ValueError, match="Manifesto da fonte DFP incompatível com o painel"):
+        ler(painel, dados)
+
+
+def test_load_panel_valida_a_origem_de_cada_indicador(fontes_sprint03b):
+    painel, dados, _ = fontes_sprint03b
+    caminho = painel / "2024" / "indicadores.parquet"
+    indicadores = pd.read_parquet(caminho).assign(SHA256_DFP="c" * 64)
+    indicadores.to_parquet(caminho, index=False)
     with pytest.raises(ValueError, match="Partição incompatível"):
-        load_panel(tmp_path, tmp_path / "sem-dados")
+        load_panel(painel, dados)
+
+
+def test_execucao_nao_publica_saida_quando_falta_fonte(fontes_sprint03b, tmp_path):
+    painel, dados, captura = fontes_sprint03b
+    (captura / "entregas.parquet").unlink()
+    saida = tmp_path / "saidas" / "sprint03b"
+
+    with pytest.raises(FileNotFoundError, match="entregas.parquet"):
+        executar(painel, dados, saida)
+
+    assert not saida.parent.exists()

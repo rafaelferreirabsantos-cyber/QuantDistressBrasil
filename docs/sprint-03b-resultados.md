@@ -107,6 +107,8 @@ uv run --locked pytest -m 'not dados_oficiais'
 
 O grupo `dev` inclui Matplotlib. Use `--painel`, `--dados` e `--saida` para apontar para outro painel, outra raiz de dados ou uma saída nova. A execução publica um diretório completo somente após terminar. O destino padrão é `outputs/sprint03b/`.
 
+Para cada ano do painel, a execução exige `indicadores.parquet` e a captura intermediária correspondente em `data/interim/dfp/<ano>/<sha256-do-zip>/`. O manifesto DFP precisa apontar para o mesmo ano e hash de ZIP do painel. Os arquivos `entregas.parquet` e `fatos.parquet` precisam coincidir com os SHA-256 declarados no manifesto DFP. Uma fonte ausente ou divergente interrompe a execução. O manifesto da saída registra os hashes dos três arquivos da captura e dos indicadores, verificados antes e depois do cálculo.
+
 | Artefato | Conteúdo |
 | --- | --- |
 | `scores.parquet` e `scores_macrosetores.parquet` | Painéis separados por cenário, com CVM, CNPJ, exercício, escopo, referências, indicadores originais, componentes, eixos, pesos, marcadores e diagnósticos. |
@@ -116,3 +118,5 @@ O grupo `dev` inclui Matplotlib. Use `--painel`, `--dados` e `--saida` para apon
 | `configuracoes.json` e `manifesto.json` | Configurações, versão, IDs e hashes das partições de entrada, dos intermediários DFP e das saídas. O manifesto carrega o modo `descritivo_revisado`. |
 
 Dados oficiais e saídas por emissor permanecem nas áreas locais ignoradas. A execução local aprovou 68 testes unitários e o teste separado de reconciliação com a DFP oficial de 2024. Os novos testes verificam sinais, monotonicidade, pesos, empates, exclusão do alvo, escopos, faltantes, referências constantes, qualidade da origem, reprodutibilidade e transições de quadrantes. [Instruções de teste](../README.md)
+
+No GitHub Actions, a etiqueta `dados-oficiais` aciona a reconciliação separada em PRs com origem no próprio repositório. O job baixa somente a DFP 2024, registra o SHA-256 da captura publicada pela CVM naquela execução e testa a correspondência dos registros dos CSVs com os Parquet de ingestão. O hash registrado identifica essa captura, que pode mudar entre execuções.

@@ -2,13 +2,14 @@
 
 import hashlib
 import json
+import re
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
-from quantdistress.data._snapshot import ler_json
+from quantdistress.data._snapshot import ler_json, sha256
 from quantdistress.data.universe import CHAVE_REFERENCIA
 from quantdistress.evaluation.feasibility03 import PRESSAO, _referencias_consolidadas
 from quantdistress.evaluation.normalization03 import _normalizar
@@ -35,17 +36,49 @@ CHAVE_EXATA = ["ANO_ARQUIVO", "ESCOPO", "COMPONENTE", "SETOR_FCA"]
 CHAVE_MACRO = ["ANO_ARQUIVO", "ESCOPO", "COMPONENTE", "MACROSETOR"]
 
 
-def load_panel(panel: Path, dados: Path = Path("data")) -> pd.DataFrame:
-    """Carrega as partições do manifesto e verifica a presença de consolidado na fonte."""
-    manifesto = ler_json(panel / "manifesto.json")
+def _fonte_obrigatoria(arquivo: Path) -> Path:
+    if not arquivo.is_file():
+        raise FileNotFoundError(f"Fonte obrigatória ausente: {arquivo}")
+    return arquivo
+
+
+def _particoes_do_painel(manifesto: dict) -> list[dict]:
     anos = manifesto["anos"]
     if manifesto["modo_temporal"] != MODO_TEMPORAL or not anos or len({r["ano"] for r in anos}) != len(anos):
         raise ValueError("Esperado um painel descritivo revisado com partições anuais distintas.")
+    return anos
+
+
+def _validar_intermediarios_dfp(dados: Path, ano: int, digest: str) -> tuple[Path, dict[str, str]]:
+    if not isinstance(digest, str) or re.fullmatch(r"[0-9a-f]{64}", digest) is None:
+        raise ValueError(f"SHA-256 da fonte DFP inválido no manifesto do painel: {ano}.")
+    snapshot = dados / "interim" / "dfp" / str(ano) / digest
+    arquivo = _fonte_obrigatoria(snapshot / "manifesto.json")
+    manifesto = ler_json(arquivo)
+    if manifesto.get("ano") != ano or manifesto.get("fonte", {}).get("sha256") != digest:
+        raise ValueError(f"Manifesto da fonte DFP incompatível com o painel: {arquivo}")
+    hashes = {arquivo.name: sha256(arquivo)}
+    for nome in ("entregas", "fatos"):
+        parquet = _fonte_obrigatoria(snapshot / f"{nome}.parquet")
+        esperado = manifesto.get("tabelas", {}).get(nome, {}).get("sha256")
+        if not isinstance(esperado, str) or re.fullmatch(r"[0-9a-f]{64}", esperado) is None:
+            raise ValueError(f"SHA-256 esperado ausente ou inválido em {arquivo} para {parquet.name}.")
+        hashes[parquet.name] = sha256(parquet)
+        if hashes[parquet.name] != esperado:
+            raise ValueError(f"SHA-256 divergente do manifesto da fonte DFP: {parquet}")
+    return snapshot, hashes
+
+
+def load_panel(panel: Path, dados: Path = Path("data")) -> pd.DataFrame:
+    """Valida as fontes obrigatórias e verifica a presença de consolidado na fonte."""
+    manifesto = ler_json(_fonte_obrigatoria(panel / "manifesto.json"))
     particoes = []
-    for info in anos:
+    for info in _particoes_do_painel(manifesto):
         ano = info["ano"]
         fonte = info["fonte_dfp"]
-        tabela = pd.read_parquet(panel / str(ano) / "indicadores.parquet", columns=[*METADADOS, *COLUNAS_INDICADOR])
+        arquivo = _fonte_obrigatoria(panel / str(ano) / "indicadores.parquet")
+        snapshot, _ = _validar_intermediarios_dfp(dados, ano, fonte["sha256"])
+        tabela = pd.read_parquet(arquivo, columns=[*METADADOS, *COLUNAS_INDICADOR])
         ano_fiscal = tabela["DT_REFER"].dt.year
         correta = (
             tabela["ANO_ARQUIVO"].eq(ano) & (ano_fiscal.isna() | ano_fiscal.eq(ano))
@@ -53,15 +86,8 @@ def load_panel(panel: Path, dados: Path = Path("data")) -> pd.DataFrame:
         )
         if len(tabela) != info["observacoes_indicadores"] or not correta.fillna(False).all():
             raise ValueError(f"Partição incompatível com o manifesto: {ano}.")
-        snapshot = dados / "interim" / "dfp" / str(ano) / fonte["sha256"]
-        if all((snapshot / arquivo).is_file() for arquivo in ("manifesto.json", "fatos.parquet")):
-            indice = ler_json(snapshot / "manifesto.json")
-            if indice["ano"] != ano or indice["fonte"]["sha256"] != fonte["sha256"]:
-                raise ValueError(f"Manifesto da fonte DFP incompatível com o painel: {ano}.")
-            tabela = tabela.merge(_referencias_consolidadas(snapshot), how="left", on=CHAVE_REFERENCIA, validate="many_to_one")
-            tabela["CONSOLIDADO_NA_FONTE"] = tabela["CONSOLIDADO_NA_FONTE"].eq(True).astype("boolean")
-        else:
-            tabela["CONSOLIDADO_NA_FONTE"] = pd.Series(pd.NA, index=tabela.index, dtype="boolean")
+        tabela = tabela.merge(_referencias_consolidadas(snapshot), how="left", on=CHAVE_REFERENCIA, validate="many_to_one")
+        tabela["CONSOLIDADO_NA_FONTE"] = tabela["CONSOLIDADO_NA_FONTE"].eq(True).astype("boolean")
         particoes.append(tabela.assign(URL_OFICIAL_DFP=fonte["url_oficial"], SHA256_FCA=info["sha256_fca"], URL_OFICIAL_FCA=info["url_fca"]))
     return pd.concat(particoes, ignore_index=True)
 
