@@ -7,7 +7,7 @@ ImpactUFSCar — Área de Pesquisa & Mercado. Execução documental de 2 de deze
 | Frente | Evidência produzida | Limite observado |
 | --- | --- | --- |
 | Versões financeiras | 1.094 chaves DFP anteriores sem fatos reproduzidas. Amostra planejada de 91 documentos, 15 consultados em 30 tentativas e 9 arquivos anteriores reexaminados. | A coleta ativa parou depois de 15 documentos consecutivos sem conexão útil. Nenhum pacote completo observado. |
-| Contas entre versões | Seis membros internos íntegros e de identidade comprovada, quatro de versões originais ausentes do ZIP e dois de versões com fatos. Houve 64 coincidências na mesma versão e 88 em comparações entre versões. | Outras chaves ficaram sem correspondência. As 22 diferenças em reais concentram-se numa divergência de escala de uma demonstração legada. |
+| Contas entre versões | Seis membros internos íntegros e de identidade comprovada, quatro de versões anteriores ausentes do ZIP e dois de versões com fatos. Houve 64 coincidências na mesma versão e 88 em comparações entre versões. | Outras chaves ficaram sem correspondência. As 22 diferenças em reais concentram-se numa divergência de escala de uma demonstração legada. |
 | Disponibilidade histórica | Executadas as consultas estritas em sete cortes, em 30 de junho do ano seguinte a cada exercício de 2019 a 2025. | Zero documentos DFP/FCA com prova suficiente de divulgação no piloto. Zero identidades com DFP e FCA no corte. Nenhuma referência histórica utilizável. |
 | Eventos | 31 registros selecionados de 17 emissores. Quinze confirmados documentalmente, oito candidatos, um ambíguo e sete excluídos. Um pedido apresenta episódio verificado e primeira divulgação pública no escopo pesquisado. | As 31 revisões humanas seguem pendentes. Ausência de acompanhamento verificável por emissor impede classificação negativa e construção de coorte de incidência. |
 
@@ -27,6 +27,8 @@ uv run --locked python -m pytest -m 'not dados_oficiais'
 ```
 
 A suíte de CI usa fixtures locais para seleção de versões e setores, bloqueio de dados futuros, encerramento e concorrência de eventos, identidade, falhas de recuperação, divergências de hash e reprodutibilidade. A reconciliação de ingestão com ZIP oficial 2024 tem execução própria em runner Linux e foi aprovada na revisão de reprodutibilidade do PR #3. [CI unitário da revisão 03B](https://github.com/rafaelferreirabsantos-cyber/QuantDistressBrasil/actions/runs/46939284746) · [Reconciliação oficial da revisão 03B](https://github.com/rafaelferreirabsantos-cyber/QuantDistressBrasil/actions/runs/46939284798)
+
+A repetição com as capturas congeladas e o cache local reproduziu byte a byte os cinco arquivos do diagnóstico documental. Com os mesmos índices IPE e a mesma curadoria, cinco saídas substantivas de eventos e as duas tabelas por corte da integração também coincidiram byte a byte. Os hashes dos 13 arquivos listados nos manifestos finais foram verificados.
 
 ## Parecer científico
 
