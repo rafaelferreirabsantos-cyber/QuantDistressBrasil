@@ -24,6 +24,10 @@ O benchmark experimental calcula Quality e Financial Distress no painel `descrit
 
 Após gerar o painel da Sprint 02, execute `uv run --locked python -m quantdistress.scoring.run03b`. O comando grava Parquet com scores e linhagem, uma matriz agregada e os CSVs de sensibilidade em `outputs/sprint03b/`. Use `--saida` para testar nova configuração de entradas sem sobrescrever uma execução. O grupo `dev` inclui a dependência de visualização.
 
+## Sprint 04
+
+A camada experimental separa recebimento, divulgação verificável, coleta e disponibilidade no corte para cada versão DFP/FCA. O piloto recuperou membros contábeis íntegros em arquivos parciais e reuniu uma base documental de eventos independente dos scores. Os sete cortes examinados ficaram sem observações com DFP e FCA comprovadamente disponíveis. O plano de avaliação futura depende da reconstrução temporal e da revisão dos eventos pela equipe. [Resultados](docs/sprint-04-resultados.md) · [Recuperação DFP/FCA](docs/sprint-04a-reconstrucao-temporal.md) · [Curadoria de eventos](docs/sprint-04b-curadoria-eventos.md) · [Integração e censura](docs/sprint-04-integracao.md)
+
 ## Execução local
 
 Execute na raiz do repositório com `uv` e Python 3.13. O `uv.lock` fixa as dependências. O grupo `dev` inclui Pytest e Jupyter. [Documentação do uv](https://docs.astral.sh/uv/)
